@@ -179,10 +179,33 @@ fn opening() -> Result<()> {
         id.as_ref(),
     ]
     .concat();
-    let bytes = db
-        .get(&key)?
-        .context("public peer has not persisted the channel")?;
-    let state: ChannelActorData = fiber_types::deserialize(&bytes)?;
+    #[cfg(not(feature = "split-channel-store"))]
+    let state: ChannelActorData = {
+        let bytes = db
+            .get(&key)?
+            .context("public peer has not persisted the channel")?;
+        fiber_types::deserialize(&bytes)?
+    };
+    #[cfg(feature = "split-channel-store")]
+    let state: ChannelActorData = {
+        let immutable_key = [
+            &[fiber_types::schema::CHANNEL_IMMUTABLE_STATE_PREFIX],
+            id.as_ref(),
+        ]
+        .concat();
+        // Read both parts in the same RocksDB snapshot.
+        let mut records = db.multi_get([key, immutable_key]).into_iter();
+        let mutable = records
+            .next()
+            .context("missing mutable read result")??
+            .context("public peer has not persisted mutable channel data")?;
+        let immutable = records
+            .next()
+            .context("missing immutable read result")??
+            .context("public peer has not persisted immutable channel data")?;
+        fiber_types::channel_v2_validation::decode_channel_actor_data_parts(&id, &mutable, &immutable)
+            .map_err(|error| anyhow::anyhow!("decode persisted public peer channel: {error}"))?
+    };
     ensure!(
         state.id == id && state.is_acceptor,
         "expected public acceptor"
@@ -355,13 +378,14 @@ async fn control(
         return Ok(json!({"verified": true}));
     }
     if operation == "watchtower-authorize" {
-        agent
-            .authorize(fiber_lsp_sdk_agent::FixtureAuthorization::Watchtower {
-                channel_id: channel,
-                destination: serde_json::from_value(value["destination"].clone())?,
-                max_fee: value["max_fee"].as_u64().context("fee cap")?,
-            })
-            .await?;
+        // Newer agents default the optional fee sponsor to the destination.
+        let authorization = serde_json::from_value(json!({
+            "type": "Watchtower",
+            "channel_id": channel,
+            "destination": value["destination"],
+            "max_fee": value["max_fee"].as_u64().context("fee cap")?,
+        }))?;
+        agent.authorize(authorization).await?;
         return Ok(json!({"saved":true}));
     }
     if operation == "watchtower-diagnose" {

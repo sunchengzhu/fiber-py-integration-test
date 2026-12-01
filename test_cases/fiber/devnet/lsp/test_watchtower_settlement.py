@@ -304,7 +304,8 @@ class _WatchtowerBase(ChannelSigningTestBase):
                     tenant["status_file"].parent / "store/watchtower-approvals.json"
                 ).read_text()
             )[tenant["channel_id"]]
-            assert policy == {"destination": self.destination, "max_fee": 10000}, policy
+            expected = {"destination": self.destination, "max_fee": 10000}
+            assert policy in (expected, {**expected, "fee_sponsor_lock": None}), policy
 
     def inspect(self, tx, signature=None):
         value = {"transaction": {k: v for k, v in tx.items() if k != "hash"}}
@@ -1058,7 +1059,8 @@ class TestWatchtowerDestinationRejection(_WatchtowerBase):
             {"destination": destination, "max_fee": 10000},
         )
         policy = json.loads(policy_path.read_text())[self.a["channel_id"]]
-        assert policy == {"destination": destination, "max_fee": 10000}
+        expected = {"destination": destination, "max_fee": 10000}
+        assert policy in (expected, {**expected, "fee_sponsor_lock": None}), policy
         self.record(
             "independent-payout-intent",
             destination=destination,

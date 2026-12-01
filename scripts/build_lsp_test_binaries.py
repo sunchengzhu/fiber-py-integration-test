@@ -23,6 +23,12 @@ def uses_hosted_v2(source):
     return "pub async fn wait_for_opening_commitment" in agent.read_text()
 
 
+def uses_split_channel_store(source):
+    """Select the driver decoder for the source checkout's channel store."""
+    schema = source / "crates/fiber-types/src/schema.rs"
+    return "pub const CHANNEL_IMMUTABLE_STATE_PREFIX" in schema.read_text()
+
+
 def build_refund_f2(args):
     """Build only the reviewed offline SDK helper, without touching node bundles."""
     if args.revision != F2_REVISION:
@@ -370,6 +376,7 @@ def main():
         parser.error(f"expected Fiber {args.revision}, got {revision}")
     subprocess.run(["git", "diff", "--exit-code", "HEAD", "--"], cwd=source, check=True)
     hosted_v2 = uses_hosted_v2(source)
+    split_channel_store = uses_split_channel_store(source)
     target = (args.target_dir or source / "target").resolve()
     env = dict(
         os.environ,
@@ -453,7 +460,7 @@ def main():
         (driver_build / "Cargo.toml").write_text(
             '[package]\nname = "lsp-integration-driver"\nversion = "0.1.0"\nedition = "2021"\n'
             '[workspace]\n[[bin]]\nname = "lsp-integration-driver"\npath = "main.rs"\n'
-            "[features]\nhosted-v2 = []\n"
+            "[features]\nhosted-v2 = []\nsplit-channel-store = []\n"
             "[dependencies]\n" + dependencies + "\n"
             'anyhow = "1.0"\nclap = { version = "4.5", features = ["derive"] }\n'
             'biscuit-auth = "=6.0.0"\n'
@@ -496,6 +503,8 @@ def main():
         ]
         if hosted_v2:
             driver_command.extend(("--features", "hosted-v2"))
+        if split_channel_store:
+            driver_command.extend(("--features", "split-channel-store"))
         subprocess.run(
             driver_command,
             cwd=source,
